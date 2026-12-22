@@ -102,7 +102,7 @@ st.markdown("""
     padding: 15px;
     text-align: center;
     font-family: 'Orbitron', sans-serif;
-    font-size: 1.5rem;
+    font-size: 1.4rem;
     color: #00f5d4;
     margin-top: 15px;
 }
@@ -114,7 +114,7 @@ st.markdown("""
     padding: 15px;
     text-align: center;
     font-family: 'Orbitron', sans-serif;
-    font-size: 1.5rem;
+    font-size: 1.4rem;
     color: #f15bb5;
     margin-top: 15px;
 }
@@ -126,7 +126,7 @@ st.markdown("""
     padding: 15px;
     text-align: center;
     font-family: 'Orbitron', sans-serif;
-    font-size: 1.5rem;
+    font-size: 1.4rem;
     color: #fee440;
     margin-top: 15px;
 }
@@ -189,10 +189,10 @@ frame_buffer = st.session_state.frame_buffer
 
 def video_frame_callback(frame):
     img = frame.to_ndarray(format="bgr24")
-    img = cv2.flip(img, 1)  # Mirror effect for natural hand alignment
+    img = cv2.flip(img, 1)  # Mirror effect
     frame_buffer.update(img)
     
-    # Draw subtle target guide box on live feed
+    # Draw neon target guide box on live feed
     h, w, _ = img.shape
     box_size = int(min(h, w) * 0.65)
     x1 = (w - box_size) // 2
@@ -209,11 +209,9 @@ def play_effects(outcome):
         js = """
         <script src="https://jsdelivr.net"></script>
         <script>
-            // Sprinkles / Confetti burst
             confetti({ particleCount: 130, spread: 85, origin: { y: 0.6 } });
             setTimeout(() => confetti({ particleCount: 80, spread: 100, origin: { y: 0.5 } }), 250);
 
-            // Happy Victory Synth Sound
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const notes = [523.25, 659.25, 783.99, 1046.50];
             notes.forEach((freq, i) => {
@@ -235,10 +233,8 @@ def play_effects(outcome):
         js = """
         <script src="https://jsdelivr.net"></script>
         <script>
-            // Subtle dark/purple sprinkles for AI win
             confetti({ particleCount: 60, spread: 60, colors: ['#f15bb5', '#9b5de5', '#3a0ca3'], origin: { y: 0.6 } });
 
-            // Sad Descending Trombone-style Synth Sound
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const notes = [392.00, 369.99, 349.23, 311.13];
             notes.forEach((freq, i) => {
@@ -291,7 +287,11 @@ col_left, col_right = st.columns(2, gap="large")
 
 with col_left:
     st.markdown("#### 📷 YOUR LIVE HAND SCANNER")
-    rtc_config = RTCConfiguration({"iceServers": [{"urls": ["stun:https://google.com"]}]})
+    rtc_config = RTCConfiguration({
+        "iceServers": [
+            {"urls": ["stun:https://google.com", "stun:https://google.com"]}
+        ]
+    })
     webrtc_streamer(
         key="rps-cam",
         mode=WebRtcMode.SENDRECV,
@@ -304,4 +304,4 @@ with col_left:
 with col_right:
     st.markdown("#### 🎰 AI RANDOM SPINNER")
     ai_display = st.empty()
-    
+    idle_emoji = EMOJI_MAP[st.session_state.last_ai_move] if st.session_state.last_ai_move else "🎲"
