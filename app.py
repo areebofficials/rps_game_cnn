@@ -1,13 +1,11 @@
 import time
 import random
 import pickle
-import threading
-import cv2
 import numpy as np
+from PIL import Image
 import streamlit as st
 import streamlit.components.v1 as components
 import tensorflow as tf
-from streamlit_webrtc import webrtc_streamer, WebRtcMode, RTCConfiguration
 
 st.set_page_config(page_title="RPS AI Arcade", page_icon="🎮", layout="wide")
 
@@ -19,14 +17,15 @@ css_code = (
     ".main-title { font-family: 'Orbitron', sans-serif; text-align: center; font-size: 2.5rem; font-weight: 800; "
     "background: linear-gradient(90deg, #00f5d4, #00bbf9, #f15bb5); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 0.2rem; }"
     ".sub-title { text-align: center; color: #94a3b8; font-size: 1rem; margin-bottom: 1.5rem; }"
-    ".score-card { background: rgba(255, 255, 255, 0.05); border-radius: 16px; padding: 16px; text-align: center; backdrop-filter: blur(10px); }"
+    ".score-card { background: rgba(255, 255, 255, 0.05); border-radius: 16px; padding: 16px; text-align: center; backdrop-filter: blur(10px); transition: transform 0.25s ease; }"
+    ".score-card:hover { transform: translateY(-4px); }"
     ".win-box { border: 2px solid #00f5d4; box-shadow: 0 0 20px rgba(0, 245, 212, 0.25); }"
     ".draw-box { border: 2px solid #fee440; box-shadow: 0 0 20px rgba(254, 228, 64, 0.2); }"
     ".loss-box { border: 2px solid #f15bb5; box-shadow: 0 0 20px rgba(241, 91, 181, 0.25); }"
     ".score-label { font-family: 'Orbitron', sans-serif; font-size: 0.9rem; letter-spacing: 2px; opacity: 0.85; }"
     ".score-num { font-family: 'Orbitron', sans-serif; font-size: 2.3rem; font-weight: 800; margin-top: 4px; }"
     ".arena-box { background: rgba(255, 255, 255, 0.04); border: 2px solid rgba(0, 187, 249, 0.45); border-radius: 20px; "
-    "padding: 25px; min-height: 350px; display: flex; flex-direction: column; align-items: center; justify-content: center; "
+    "padding: 25px; min-height: 360px; display: flex; flex-direction: column; align-items: center; justify-content: center; "
     "box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45); text-align: center; }"
     ".ai-emoji { font-size: 7.5rem; animation: pulse 0.45s infinite alternate; }"
     "@keyframes pulse { from { transform: scale(0.92); } to { transform: scale(1.08); } }"
@@ -65,50 +64,13 @@ defaults = {
     "last_result": None,
     "last_user_move": None,
     "last_ai_move": None,
-    "last_conf": 0.0,
+    "last_source": "",
     "trigger_fx": None,
-    "baseline_roi": None,
-    "cooldown_until": 0.0
+    "last_cam_bytes": None
 }
 for k, v in defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
-
-# ---------------- THREAD-SAFE FRAME BUFFER ----------------
-class FrameBuffer:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.frame = None
-
-    def update(self, img):
-        with self.lock:
-            self.frame = img.copy()
-
-    def get(self):
-        with self.lock:
-            return None if self.frame is None else self.frame.copy()
-
-if "frame_buffer" not in st.session_state:
-    st.session_state.frame_buffer = FrameBuffer()
-
-frame_buffer = st.session_state.frame_buffer
-
-def get_roi(img):
-    h, w, _ = img.shape
-    box_size = int(min(h, w) * 0.65)
-    x1 = (w - box_size) // 2
-    y1 = (h - box_size) // 2
-    return img[y1:y1 + box_size, x1:x1 + box_size], (x1, y1, x1 + box_size, y1 + box_size)
-
-def video_frame_callback(frame):
-    img = frame.to_ndarray(format="bgr24")
-    img = cv2.flip(img, 1)
-    frame_buffer.update(img)
-
-    _, (x1, y1, x2, y2) = get_roi(img)
-    cv2.rectangle(img, (x1, y1), (x2, y2), (212, 245, 0), 3)
-    cv2.putText(img, "SHOW HAND HERE", (x1 + 12, y1 - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (212, 245, 0), 2)
-    return frame.from_ndarray(img, format="bgr24")
 
 # ---------------- SOUND & SPRINKLES JS ----------------
 def play_effects(outcome):
@@ -150,9 +112,48 @@ def play_effects(outcome):
         )
         components.html(js, height=0)
 
+# ---------------- PLAY ROUND FUNCTION ----------------
+def play_round(user_move, source_label, ai_placeholder):
+    spin_choices = ["rock", "paper", "scissors"]
+    steps = 15  # 15 * 0.2s = 3.0 seconds spin
+    for step in range(steps):
+        remaining = 3 - int(step * 0.2)
+        current_spin = spin_choices[step % 3]
+        ai_placeholder.markdown(
+            f'<div class="arena-box" style="border-color:#f15bb5;">'
+            f'<div class="ai-emoji">{EMOJI_MAP[current_spin]}</div>'
+            f'<h2 style="font-family:Orbitron,sans-serif; color:#f15bb5; margin-top:15px;">SPINNING... {remaining}s</h2>'
+            f'<p style="color:#94a3b8;">You chose {EMOJI_MAP[user_move]} {user_move.upper()}</p></div>',
+            unsafe_allow_html=True
+        )
+        time.sleep(0.2)
+
+    ai_move = random.SystemRandom().choice(spin_choices)
+
+    if user_move == ai_move:
+        outcome = "draw"
+        st.session_state.draws += 1
+    elif (
+        (user_move == "rock" and ai_move == "scissors") or
+        (user_move == "paper" and ai_move == "rock") or
+        (user_move == "scissors" and ai_move == "paper")
+    ):
+        outcome = "win"
+        st.session_state.wins += 1
+    else:
+        outcome = "loss"
+        st.session_state.losses += 1
+
+    st.session_state.last_result = outcome
+    st.session_state.last_user_move = user_move
+    st.session_state.last_ai_move = ai_move
+    st.session_state.last_source = source_label
+    st.session_state.trigger_fx = outcome
+    st.rerun()
+
 # ---------------- HEADER & 3 SCOREBOARD BOXES ----------------
 st.markdown('<div class="main-title">⚡ ROCK · PAPER · SCISSORS AI ⚡</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-title">Click START on camera, then place your hand inside the green box — Auto 3s Scan & AI Spin!</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-title">Click a photo with your camera OR pick Rock, Paper, Scissors directly below!</div>', unsafe_allow_html=True)
 
 s1, s2, s3 = st.columns(3)
 with s1:
@@ -180,33 +181,23 @@ st.write("")
 col_left, col_right = st.columns(2, gap="large")
 
 with col_left:
-    st.markdown("#### 📷 YOUR LIVE HAND SCANNER")
-    rtc_config = RTCConfiguration({
-        "iceServers": [{"urls": ["stun:https://google.com"]}]
-    })
-    ctx = webrtc_streamer(
-        key="rps-cam",
-        mode=WebRtcMode.SENDRECV,
-        rtc_configuration=rtc_config,
-        video_frame_callback=video_frame_callback,
-        media_stream_constraints={"video": True, "audio": False},
-        async_processing=True,
-    )
+    st.markdown("#### 📷 YOUR MOVE (CAMERA OR QUICK PICK)")
+    cam_photo = st.camera_input("Take a photo of your hand", label_visibility="collapsed")
+    
+    st.markdown("**Or select directly without camera:**")
+    b1, b2, b3 = st.columns(3)
+    with b1:
+        pick_rock = st.button("✊ ROCK", use_container_width=True)
+    with b2:
+        pick_paper = st.button("✋ PAPER", use_container_width=True)
+    with b3:
+        pick_scissors = st.button("✌️ SCISSORS", use_container_width=True)
 
 with col_right:
     st.markdown("#### 🎰 AI RANDOM SPINNER")
     ai_display = st.empty()
     idle_emoji = EMOJI_MAP[st.session_state.last_ai_move] if st.session_state.last_ai_move else "🎲"
-    idle_label = st.session_state.last_ai_move.upper() if st.session_state.last_ai_move else "WAITING FOR HAND"
+    idle_label = st.session_state.last_ai_move.upper() if st.session_state.last_ai_move else "READY TO SPIN"
     ai_display.markdown(
         f'<div class="arena-box"><div class="ai-emoji">{idle_emoji}</div>'
-        f'<h2 style="font-family:Orbitron,sans-serif; margin-top:15px;">{idle_label}</h2>'
-        f'<p style="color:#94a3b8;">Put your hand inside the green box to auto-start 3s scan</p></div>',
-        unsafe_allow_html=True
-    )
-
-# ---------------- RESULT BANNER & EFFECTS ----------------
-if st.session_state.last_result:
-    u_m = st.session_state.last_user_move
-    a_m = st.session_state.last_ai_move
-    conf = st.session_state.last_conf
+        f'<h2 style="font-family:Orbitron,sans-serif; color:#00bbf9; margin-top:15px;">{idle_label}</h2>'
