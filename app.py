@@ -30,7 +30,7 @@ st.markdown("""
 .main-title {
     font-family: 'Orbitron', sans-serif;
     text-align: center;
-    font-size: 2.6rem;
+    font-size: 2.5rem;
     font-weight: 800;
     background: linear-gradient(90deg, #00f5d4, #00bbf9, #f15bb5);
     -webkit-background-clip: text;
@@ -51,9 +51,7 @@ st.markdown("""
     padding: 16px;
     text-align: center;
     backdrop-filter: blur(10px);
-    transition: transform 0.3s ease;
 }
-.score-card:hover { transform: translateY(-4px); }
 
 .win-box { border: 2px solid #00f5d4; box-shadow: 0 0 20px rgba(0, 245, 212, 0.25); }
 .draw-box { border: 2px solid #fee440; box-shadow: 0 0 20px rgba(254, 228, 64, 0.2); }
@@ -74,25 +72,26 @@ st.markdown("""
 
 .arena-box {
     background: rgba(255, 255, 255, 0.04);
-    border: 2px solid rgba(0, 187, 249, 0.4);
+    border: 2px solid rgba(0, 187, 249, 0.45);
     border-radius: 20px;
-    padding: 20px;
+    padding: 25px;
     min-height: 360px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    text-align: center;
 }
 
 .ai-emoji {
     font-size: 7.5rem;
-    animation: pulse 0.6s infinite alternate;
+    animation: pulse 0.45s infinite alternate;
 }
 
 @keyframes pulse {
-    from { transform: scale(0.95); }
-    to { transform: scale(1.06); }
+    from { transform: scale(0.92); }
+    to { transform: scale(1.08); }
 }
 
 .banner-win {
@@ -102,7 +101,7 @@ st.markdown("""
     padding: 15px;
     text-align: center;
     font-family: 'Orbitron', sans-serif;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
     color: #00f5d4;
     margin-top: 15px;
 }
@@ -114,7 +113,7 @@ st.markdown("""
     padding: 15px;
     text-align: center;
     font-family: 'Orbitron', sans-serif;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
     color: #f15bb5;
     margin-top: 15px;
 }
@@ -126,7 +125,7 @@ st.markdown("""
     padding: 15px;
     text-align: center;
     font-family: 'Orbitron', sans-serif;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
     color: #fee440;
     margin-top: 15px;
 }
@@ -151,22 +150,21 @@ EMOJI_MAP = {
 }
 
 # ---------------- SESSION STATE ----------------
-if "wins" not in st.session_state:
-    st.session_state.wins = 0
-if "draws" not in st.session_state:
-    st.session_state.draws = 0
-if "losses" not in st.session_state:
-    st.session_state.losses = 0
-if "last_result" not in st.session_state:
-    st.session_state.last_result = None
-if "last_user_move" not in st.session_state:
-    st.session_state.last_user_move = None
-if "last_ai_move" not in st.session_state:
-    st.session_state.last_ai_move = None
-if "last_conf" not in st.session_state:
-    st.session_state.last_conf = 0.0
-if "trigger_fx" not in st.session_state:
-    st.session_state.trigger_fx = None
+defaults = {
+    "wins": 0,
+    "draws": 0,
+    "losses": 0,
+    "last_result": None,
+    "last_user_move": None,
+    "last_ai_move": None,
+    "last_conf": 0.0,
+    "trigger_fx": None,
+    "baseline_roi": None,
+    "cooldown_until": 0.0
+}
+for k, v in defaults.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
 
 # ---------------- THREAD-SAFE FRAME BUFFER ----------------
 class FrameBuffer:
@@ -187,20 +185,22 @@ if "frame_buffer" not in st.session_state:
 
 frame_buffer = st.session_state.frame_buffer
 
-def video_frame_callback(frame):
-    img = frame.to_ndarray(format="bgr24")
-    img = cv2.flip(img, 1)  # Mirror effect
-    frame_buffer.update(img)
-    
-    # Draw neon target guide box on live feed
+def get_roi(img):
     h, w, _ = img.shape
     box_size = int(min(h, w) * 0.65)
     x1 = (w - box_size) // 2
     y1 = (h - box_size) // 2
-    x2, y2 = x1 + box_size, y1 + box_size
+    return img[y1:y1+box_size, x1:x1+box_size], (x1, y1, x1+box_size, y1+box_size)
+
+def video_frame_callback(frame):
+    img = frame.to_ndarray(format="bgr24")
+    img = cv2.flip(img, 1)
+    frame_buffer.update(img)
+    
+    _, (x1, y1, x2, y2) = get_roi(img)
     cv2.rectangle(img, (x1, y1), (x2, y2), (212, 245, 0), 3)
-    cv2.putText(img, "PLACE HAND INSIDE BOX", (x1 + 10, y1 - 10),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (212, 245, 0), 2)
+    cv2.putText(img, "SHOW HAND HERE", (x1 + 12, y1 - 12),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.65, (212, 245, 0), 2)
     return frame.from_ndarray(img, format="bgr24")
 
 # ---------------- SOUND & SPRINKLES JS ----------------
@@ -209,8 +209,8 @@ def play_effects(outcome):
         js = """
         <script src="https://jsdelivr.net"></script>
         <script>
-            confetti({ particleCount: 130, spread: 85, origin: { y: 0.6 } });
-            setTimeout(() => confetti({ particleCount: 80, spread: 100, origin: { y: 0.5 } }), 250);
+            confetti({ particleCount: 140, spread: 90, origin: { y: 0.6 } });
+            setTimeout(() => confetti({ particleCount: 90, spread: 110, origin: { y: 0.5 } }), 250);
 
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const notes = [523.25, 659.25, 783.99, 1046.50];
@@ -233,7 +233,7 @@ def play_effects(outcome):
         js = """
         <script src="https://jsdelivr.net"></script>
         <script>
-            confetti({ particleCount: 60, spread: 60, colors: ['#f15bb5', '#9b5de5', '#3a0ca3'], origin: { y: 0.6 } });
+            confetti({ particleCount: 65, spread: 65, colors: ['#f15bb5', '#9b5de5', '#3a0ca3'], origin: { y: 0.6 } });
 
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const notes = [392.00, 369.99, 349.23, 311.13];
@@ -255,7 +255,7 @@ def play_effects(outcome):
 
 # ---------------- HEADER & 3 SCOREBOARD BOXES ----------------
 st.markdown('<div class="main-title">⚡ ROCK · PAPER · SCISSORS AI ⚡</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-title">Show your hand in the scanner box — 3-second auto-scan vs Random AI!</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-title">Click START on camera, then just place your hand in the box — Auto 3s Scan & AI Spin!</div>', unsafe_allow_html=True)
 
 s1, s2, s3 = st.columns(3)
 with s1:
@@ -282,17 +282,15 @@ with s3:
 
 st.write("")
 
-# ---------------- TWO ARENA BOXES (USER SCANNER vs AI SPINNER) ----------------
+# ---------------- TWO ARENA BOXES ----------------
 col_left, col_right = st.columns(2, gap="large")
 
 with col_left:
     st.markdown("#### 📷 YOUR LIVE HAND SCANNER")
     rtc_config = RTCConfiguration({
-        "iceServers": [
-            {"urls": ["stun:https://google.com", "stun:https://google.com"]}
-        ]
+        "iceServers": [{"urls": ["stun:https://google.com"]}]
     })
-    webrtc_streamer(
+    ctx = webrtc_streamer(
         key="rps-cam",
         mode=WebRtcMode.SENDRECV,
         rtc_configuration=rtc_config,
@@ -305,3 +303,8 @@ with col_right:
     st.markdown("#### 🎰 AI RANDOM SPINNER")
     ai_display = st.empty()
     idle_emoji = EMOJI_MAP[st.session_state.last_ai_move] if st.session_state.last_ai_move else "🎲"
+    idle_label = st.session_state.last_ai_move.upper() if st.session_state.last_ai_move else "WAITING FOR HAND"
+    ai_display.markdown(f"""
+    <div class="arena-box">
+        <div class="ai-emoji">{idle_emoji}</div>
+        <h2 style="font-family:'Orbitron',sans-serif; margin-top:15px;">{idle_label}</h2>
